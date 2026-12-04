@@ -1,3 +1,4 @@
+
 """FastAPI application for SolarTrack.
 
 Manages MESCOM HT electricity bill ingestion, Gemini extraction, staff verification,
@@ -400,6 +401,20 @@ def create_app(database_url: Optional[str] = None) -> FastAPI:
             if match:
                 target = match[0]["path"]
         return FileResponse(target, media_type="application/zip", filename=Path(target).name)
+
+    # NEW: Delete one backup ZIP file (admin only)
+    @app.delete("/backup/delete/{filename}")
+    def delete_backup_endpoint(filename: str, current_user: User = Admin_):
+        try:
+            backup.delete_backup(filename)
+            return {
+                "success": True,
+                "message": f"Backup '{filename}' deleted successfully"
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
 
     @app.get("/audit-log")
     def get_audit_log(

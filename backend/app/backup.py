@@ -61,3 +61,21 @@ def list_backups() -> list[dict]:
             "created_at": datetime.fromtimestamp(stat.st_mtime).isoformat(),
         })
     return backups
+def delete_backup(filename: str) -> bool:
+    """Delete one backup ZIP file safely."""
+
+    # Allow only SolarTrack backup ZIP filenames
+    if (
+        Path(filename).name != filename
+        or not filename.startswith("solartrack_backup_")
+        or not filename.endswith(".zip")
+    ):
+        raise ValueError("Invalid backup filename")
+
+    target = BACKUP_DIR / filename
+
+    if not target.is_file():
+        raise FileNotFoundError("Backup file not found")
+
+    target.unlink()
+    return True

@@ -1276,23 +1276,45 @@ async function loadBackupsAndAudit() {
   loadAuditLog();
 }
 
+
 async function loadBackupsList() {
   try {
-    const res = await fetch(`${API_BASE}/backup/list`, { headers: getAuthHeader() });
+    const res = await fetch(`${API_BASE}/backup/list`, {
+      headers: getAuthHeader()
+    });
+
     if (res.ok) {
       const backups = await res.json();
       const list = document.getElementById("backupsList");
+
       if (!backups.length) {
         list.innerHTML = `<li class="text-muted">No backups created yet.</li>`;
         return;
       }
+
       list.innerHTML = backups.map(b => `
         <li>
           <div>
             <strong>${b.filename}</strong><br/>
-            <small class="text-muted">${b.created_at.slice(0, 19).replace('T', ' ')} (${(b.size_bytes / 1024).toFixed(1)} KB)</small>
+            <small class="text-muted">
+              ${b.created_at.slice(0, 19).replace('T', ' ')}
+              (${(b.size_bytes / 1024).toFixed(1)} KB)
+            </small>
           </div>
-          <a href="/backup/download?filename=${encodeURIComponent(b.filename)}" class="btn btn-xs btn-outline">Download Zip</a>
+
+          <div style="display:flex; gap:8px;">
+            <a
+              href="/backup/download?filename=${encodeURIComponent(b.filename)}"
+              class="btn btn-xs btn-outline">
+              Download Zip
+            </a>
+
+            <button
+              class="btn btn-xs btn-danger"
+              onclick="deleteBackup('${b.filename}')">
+              Delete
+            </button>
+          </div>
         </li>
       `).join("");
     }
@@ -1314,6 +1336,37 @@ async function createBackup() {
     }
   } catch (err) {
     alert("Error: " + err.message);
+  }
+}
+
+async function deleteBackup(filename) {
+  const confirmed = confirm(
+    `Are you sure you want to permanently delete ${filename}?`
+  );
+
+  if (!confirmed) return;
+
+  try {
+    const res = await fetch(
+      `${API_BASE}/backup/delete/${encodeURIComponent(filename)}`,
+      {
+        method: "DELETE",
+        headers: getAuthHeader()
+      }
+    );
+
+    if (!res.ok) {
+      const err = await res.json();
+      alert("Could not delete backup: " + (err.detail || "Unknown error"));
+      return;
+    }
+
+    alert(`Backup ${filename} deleted successfully!`);
+
+    await loadBackupsList();
+
+  } catch (err) {
+    alert("Error deleting backup: " + err.message);
   }
 }
 

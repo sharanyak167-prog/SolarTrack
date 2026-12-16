@@ -1,0 +1,1 @@
+"""SolarTrack PDF report generation."""

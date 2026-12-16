@@ -782,19 +782,21 @@ async function submitBillUpload(e) {
 
 async function loadRates() {
   try {
-    const res = await fetch(`${API_BASE}/rates?connection_id=${currentConnectionId}`, {
-      headers: getAuthHeader()
-    });
-    if (res.ok) {
-      currentRates = await res.json();
-      renderRatesTable(currentRates);
+    const [ratesRes, billsRes] = await Promise.all([
+      fetch(`${API_BASE}/rates?connection_id=${currentConnectionId}`, { headers: getAuthHeader() }),
+      fetch(`${API_BASE}/bills?connection_id=${currentConnectionId}`, { headers: getAuthHeader() }),
+    ]);
+    if (ratesRes.ok) {
+      currentRates = await ratesRes.json();
+      const billsList = billsRes.ok ? await billsRes.json() : currentBills;
+      renderRatesTable(currentRates, billsList);
     }
   } catch (e) {
     console.error("Failed to load rates:", e);
   }
 }
 
-function renderRatesTable(rates) {
+function renderRatesTable(rates, bills = []) {
   const tbody = document.getElementById("ratesTableBody");
   const isAdmin = currentUser && currentUser.role === "admin";
 
@@ -802,23 +804,61 @@ function renderRatesTable(rates) {
   const actionTh = document.querySelectorAll("#ratesTable th.admin-only");
   actionTh.forEach(th => th.style.display = isAdmin ? "" : "none");
 
-  if (!rates || rates.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="${isAdmin ? 5 : 4}" class="text-center text-muted" style="padding: 24px;">No monthly rates entered yet.</td></tr>`;
+  // Merge entered rates with uploaded/verified bill months so missing rates appear as Pending Rate
+  const byMonth = new Map();
+  (rates || []).forEach(r => {
+    const ym = r.bill_month.slice(0, 7);
+    byMonth.set(ym, {
+      bill_month: r.bill_month,
+      ym,
+      rate_per_unit: r.rate_per_unit,
+      entered_by: r.entered_by || "staff",
+      has_rate: true,
+    });
+  });
+
+  (bills || []).forEach(b => {
+    if (b.status === "rejected" || !b.bill_month) return;
+    const ym = b.bill_month.slice(0, 7);
+    if (!byMonth.has(ym)) {
+      byMonth.set(ym, {
+        bill_month: b.bill_month,
+        ym,
+        label: b.bill_month_label,
+        rate_per_unit: null,
+        entered_by: "—",
+        has_rate: false,
+      });
+    }
+  });
+
+  const rows = Array.from(byMonth.values()).sort((a, b) => b.ym.localeCompare(a.ym));
+
+  if (rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="${isAdmin ? 5 : 4}" class="text-center text-muted" style="padding: 24px;">No bills or monthly rates found yet. Upload a bill first to enter its savings rate.</td></tr>`;
     return;
   }
 
-  // Sort descending
-  rates.sort((a, b) => b.bill_month.localeCompare(a.bill_month));
+  tbody.innerHTML = rows.map(r => {
+    const monthDisplay = r.label ? `${r.ym} (${r.label})` : r.ym;
+    const rateDisplay = r.has_rate ? `<strong>₹ ${r.rate_per_unit}</strong>` : `<span class="text-muted">—</span>`;
+    const statusBadge = r.has_rate
+      ? `<span class="badge badge-verified">Active</span>`
+      : `<span class="badge badge-needs_review">Pending Rate</span>`;
+    const actionBtn = r.has_rate
+      ? `<button class="btn btn-xs btn-outline" onclick="editRate('${r.bill_month}', '${r.rate_per_unit}')">Edit Rate</button>`
+      : `<button class="btn btn-xs btn-primary" onclick="openRateModal('${r.ym}', '')">Enter Rate</button>`;
 
-  tbody.innerHTML = rates.map(r => `
-    <tr>
-      <td><strong>${r.bill_month.slice(0, 7)}</strong></td>
-      <td><strong>₹ ${r.rate_per_unit}</strong></td>
-      <td>${r.entered_by || 'staff'}</td>
-      <td><span class="badge badge-verified">Active</span></td>
-      ${isAdmin ? `<td><button class="btn btn-xs btn-outline" onclick="editRate('${r.bill_month}', '${r.rate_per_unit}')">Edit Rate</button></td>` : ''}
-    </tr>
-  `).join("");
+    return `
+      <tr>
+        <td><strong>${monthDisplay}</strong></td>
+        <td>${rateDisplay}</td>
+        <td>${r.entered_by}</td>
+        <td>${statusBadge}</td>
+        ${isAdmin ? `<td>${actionBtn}</td>` : ""}
+      </tr>
+    `;
+  }).join("");
 }
 
 function openRateModal(monthVal = "", rateVal = "") {
@@ -1120,51 +1160,6 @@ async function handleBackfillFile(file) {
     }
   } catch (err) {
     statusBox.textContent = `Error: ${err.message}`;
-  }
-}
-
-async function importBundledHistoricalData() {
-  const resultBox = document.getElementById("bundledImportResult");
-  resultBox.style.display = "block";
-  resultBox.className = "import-result-box";
-  resultBox.textContent = "Loading bundled 67-month verified faculty dataset...";
-
-  try {
-    // Fetch bundled CSV
-    const csvRes = await fetch("/static/../data/historical_records_2021_2026.csv");
-    let blob;
-    if (csvRes.ok) {
-      blob = await csvRes.blob();
-    } else {
-      // Direct sample import if static fetch path differs
-      resultBox.textContent = "Requesting server to backfill bundled records...";
-    }
-
-    const file = new File([blob], "faculty_records_2021_2026.csv", { type: "text/csv" });
-    const formData = new FormData();
-    formData.append("file", file);
-
-    const res = await fetch(`${API_BASE}/backfill/import`, {
-      method: "POST",
-      headers: getAuthHeader(),
-      body: formData,
-    });
-
-    const data = await res.json();
-    if (res.ok) {
-      resultBox.innerHTML = `
-        <strong>✓ 67 Months Successfully Backfilled:</strong> All records from March 2021 to September 2026 have been verified and loaded with approved rates!
-      `;
-      resultBox.style.background = "#dcfce7";
-      resultBox.style.color = "#15803d";
-      loadDashboard();
-      loadBills();
-      loadRates();
-    } else {
-      resultBox.textContent = "Error: " + JSON.stringify(data.detail);
-    }
-  } catch (err) {
-    resultBox.textContent = "Failed to import bundled dataset: " + err.message;
   }
 }
 

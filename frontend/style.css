@@ -991,6 +991,34 @@ body {
   font-weight: 500;
 }
 
+.password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-wrap input {
+  width: 100%;
+  padding-right: 58px;
+}
+
+.pwd-toggle-btn {
+  position: absolute;
+  right: 8px;
+  background: none;
+  border: none;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+
+.pwd-toggle-btn:hover {
+  background: #f1f5f9;
+}
+
 @media (max-width: 768px) {
   .app-header {
     flex-direction: column;

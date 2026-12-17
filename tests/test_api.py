@@ -119,3 +119,16 @@ def test_negative_rate_rejected(client):
     bill = upload(client).json()
     r = client.put("/rates", json={"connection_id": bill["connection_id"], "bill_month": "2025-02-01", "rate_per_unit": "-1"})
     assert r.status_code == 422
+
+
+def test_delete_allows_reupload_of_same_file(client):
+    content = b"%PDF-1.4 same-file-reupload"
+    bill = upload(client, content).json()
+    assert upload(client, content).status_code == 409
+
+    del_r = client.delete(f"/bills/{bill['id']}")
+    assert del_r.status_code == 204
+
+    reup = upload(client, content)
+    assert reup.status_code == 201
+    assert reup.json()["bill_month"] == bill["bill_month"]

@@ -106,6 +106,14 @@ function closeAuthModal() {
   document.getElementById("authModal").style.display = "none";
 }
 
+function togglePasswordVisibility(inputId, btn) {
+  const inp = document.getElementById(inputId);
+  if (!inp) return;
+  const showing = inp.type === "text";
+  inp.type = showing ? "password" : "text";
+  if (btn) btn.textContent = showing ? "Show" : "Hide";
+}
+
 function checkResetTokenInUrl() {
   const params = new URLSearchParams(window.location.search);
   const token = params.get("reset_token");

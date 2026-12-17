@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SolarTrack — MESCOM HT Energy Analytics & Billing</title>
-  <link rel="stylesheet" href="/static/style.css?v=4">
+  <link rel="stylesheet" href="/static/style.css?v=5">
   <script src="/static/vendor/chart.umd.js"></script>
 </head>
 <body>
@@ -725,7 +725,10 @@
         </div>
         <div class="form-field">
           <label>Password:</label>
-          <input type="password" id="loginPassword" required>
+          <div class="password-wrap">
+            <input type="password" id="loginPassword" required>
+            <button type="button" class="pwd-toggle-btn" onclick="togglePasswordVisibility('loginPassword', this)" aria-label="Show password">Show</button>
+          </div>
         </div>
         <div style="text-align: right; margin: -6px 0 12px;">
           <a href="#" onclick="openForgotPwdModal(); return false;" style="font-size: 13px; color: var(--primary);">Forgot Password?</a>
@@ -815,6 +818,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>

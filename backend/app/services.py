@@ -89,8 +89,14 @@ def ingest_upload(s: Session, *, filename: str, data: bytes, user: str, replace:
     dup = s.scalar(select(BillFile).where(BillFile.sha256 == digest))
     if dup:
         existing = s.scalar(select(Bill).where(Bill.file_id == dup.id))
-        raise HTTPException(409, {"message": "This exact file was already uploaded",
-                                  "existing_bill_id": existing.id if existing else None})
+        if existing:
+            raise HTTPException(409, {"message": "This exact file was already uploaded",
+                                      "existing_bill_id": existing.id})
+        # Orphaned BillFile from a previously deleted bill — clean it up and allow re-upload
+        if dup.stored_path and dup.stored_path != "backfill":
+            Path(dup.stored_path).unlink(missing_ok=True)
+        s.delete(dup)
+        s.commit()
 
     folder = config.upload_dir()
     folder.mkdir(parents=True, exist_ok=True)
@@ -234,8 +240,16 @@ def months_between(start: date, end: date) -> list[date]:
 
 
 def delete_bill(s: Session, bill: Bill, user: str) -> None:
+    file_id = bill.file_id
     audit(s, bill.id, user, "delete", None, None, f"bill_month={bill.bill_month}")
     s.delete(bill)
+    s.flush()
+    if file_id and not s.scalar(select(Bill).where(Bill.file_id == file_id)):
+        bf = s.get(BillFile, file_id)
+        if bf:
+            if bf.stored_path and bf.stored_path != "backfill":
+                Path(bf.stored_path).unlink(missing_ok=True)
+            s.delete(bf)
     s.commit()
 
 

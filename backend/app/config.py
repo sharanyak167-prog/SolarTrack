@@ -47,3 +47,30 @@ def gemini_models() -> list[str]:
         if m and m not in models:
             models.append(m)
     return models
+
+
+def jwt_secret_key() -> str:
+    """Require a strong JWT_SECRET_KEY in .env outside pytest."""
+    key = (os.getenv("JWT_SECRET_KEY") or "").strip()
+    if len(key) >= 32:
+        return key
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return "pytest-only-ephemeral-jwt-secret-key-at-least-32-chars"
+    raise RuntimeError(
+        "JWT_SECRET_KEY must be set in .env to a random string of at least 32 characters."
+    )
+
+
+def app_base_url() -> str:
+    return (os.getenv("APP_BASE_URL") or "http://127.0.0.1:8000").rstrip("/")
+
+
+def smtp_settings() -> dict:
+    port_raw = (os.getenv("SMTP_PORT") or "587").strip()
+    return {
+        "host": (os.getenv("SMTP_HOST") or "").strip(),
+        "port": int(port_raw) if port_raw.isdigit() else 587,
+        "user": (os.getenv("SMTP_USER") or "").strip(),
+        "password": os.getenv("SMTP_PASSWORD") or "",
+        "from_addr": (os.getenv("SMTP_FROM") or os.getenv("SMTP_USER") or "").strip(),
+    }

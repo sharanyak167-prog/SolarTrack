@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SolarTrack — MESCOM HT Energy Analytics & Billing</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v=4">
   <script src="/static/vendor/chart.umd.js"></script>
 </head>
 <body>
@@ -21,8 +21,16 @@
     <div class="header-right">
       <div class="connection-badge" id="connBadge">Connection: KULHT15</div>
       <div id="authStatus" class="auth-box">
-        <span id="userBadge" class="user-pill">Not logged in</span>
         <button id="authBtn" class="btn btn-sm btn-outline" onclick="toggleAuthModal()">Login</button>
+        <div id="userMenuWrap" class="user-menu" style="display: none;">
+          <button type="button" class="user-pill-btn" onclick="toggleUserMenu(event)">
+            <span id="userBadge">User</span> ▾
+          </button>
+          <div id="userDropdown" class="dropdown-menu dropdown-right" style="display: none;">
+            <button type="button" class="dropdown-item" onclick="closeAllDropdowns(); openChangePwdModal()">🔑 Change Password</button>
+            <button type="button" class="dropdown-item danger" onclick="logout()">🚪 Logout</button>
+          </div>
+        </div>
       </div>
     </div>
   </header>
@@ -33,9 +41,14 @@
     <button class="nav-tab" onclick="switchTab('bills')">📑 Bills & Review</button>
     <button class="nav-tab" onclick="switchTab('rates')">💰 Savings Rates</button>
     <button class="nav-tab" onclick="switchTab('reports')">📄 Reports & PDF</button>
-    <button class="nav-tab admin-only" onclick="switchTab('backfill')">📥 Historical Backfill</button>
-    <button class="nav-tab admin-only" onclick="switchTab('users')">👥 User Management</button>
-    <button class="nav-tab admin-only" onclick="switchTab('backup')">💾 System & Backups</button>
+    <div class="nav-dropdown admin-only">
+      <button type="button" id="adminMenuBtn" class="nav-tab" onclick="toggleAdminMenu(event)">⚙️ Admin ▾</button>
+      <div id="adminDropdown" class="dropdown-menu" style="display: none;">
+        <button type="button" class="dropdown-item" onclick="switchTab('backfill')">📥 Historical Backfill</button>
+        <button type="button" class="dropdown-item" onclick="switchTab('users')">👥 User Management</button>
+        <button type="button" class="dropdown-item" onclick="switchTab('backup')">💾 System & Backups</button>
+      </div>
+    </div>
   </nav>
 
   <!-- Notification Banner -->
@@ -352,6 +365,7 @@
             <tr>
               <th>ID</th>
               <th>Username</th>
+              <th>Email</th>
               <th>Full Name</th>
               <th>Role</th>
               <th>Status</th>
@@ -360,7 +374,7 @@
             </tr>
           </thead>
           <tbody id="usersTableBody">
-            <tr><td colspan="7" class="text-center">Loading users...</td></tr>
+            <tr><td colspan="8" class="text-center">Loading users...</td></tr>
           </tbody>
         </table>
       </div>
@@ -635,16 +649,16 @@
       </div>
       <form id="createUserForm" onsubmit="submitCreateUser(event)">
         <div class="form-field">
-          <label>Username:</label>
-          <input type="text" id="newUsername" required>
+          <label>Email:</label>
+          <input type="email" id="newEmail" placeholder="e.g. staff@college.edu" required>
         </div>
         <div class="form-field">
           <label>Full Name:</label>
           <input type="text" id="newFullName" placeholder="e.g. Dr. John Doe">
         </div>
         <div class="form-field">
-          <label>Password:</label>
-          <input type="password" id="newPassword" required>
+          <label>Password (min 8 chars):</label>
+          <input type="password" id="newPassword" minlength="8" required>
         </div>
         <div class="form-field">
           <label>Role:</label>
@@ -661,6 +675,42 @@
     </div>
   </div>
 
+  <!-- 4b. Edit User Modal -->
+  <div id="editUserModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <h3>Edit User</h3>
+        <button class="btn-close" onclick="closeEditUserModal()">✕</button>
+      </div>
+      <form id="editUserForm" onsubmit="submitEditUser(event)">
+        <input type="hidden" id="editUserId">
+        <div class="form-field">
+          <label>Email:</label>
+          <input type="email" id="editUserEmail" placeholder="e.g. staff@college.edu">
+        </div>
+        <div class="form-field">
+          <label>Full Name:</label>
+          <input type="text" id="editUserFullName">
+        </div>
+        <div class="form-field">
+          <label>New Password (leave blank to keep current):</label>
+          <input type="password" id="editUserPassword" minlength="8">
+        </div>
+        <div class="form-field">
+          <label>Role:</label>
+          <select id="editUserRole">
+            <option value="viewer">Viewer (Dashboard & Reports)</option>
+            <option value="admin">Administrator (Full Access)</option>
+          </select>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" onclick="closeEditUserModal()">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- 5. Auth / Login Modal -->
   <div id="authModal" class="modal-backdrop" style="display: none;">
     <div class="modal-box modal-sm">
@@ -670,19 +720,15 @@
       </div>
       <form id="loginForm" onsubmit="submitLogin(event)">
         <div class="form-field">
-          <label>Username:</label>
-          <input type="text" id="loginUsername" required autofocus>
+          <label>Email (or Username):</label>
+          <input type="text" id="loginUsername" placeholder="you@college.edu" required autofocus>
         </div>
         <div class="form-field">
           <label>Password:</label>
           <input type="password" id="loginPassword" required>
         </div>
-        <div class="quick-credentials">
-          <small class="text-muted">Default system accounts:</small>
-          <div class="quick-creds-btns">
-            <button type="button" class="btn btn-xs btn-outline" onclick="fillCreds('admin', 'admin123')">Admin (admin/admin123)</button>
-            <button type="button" class="btn btn-xs btn-outline" onclick="fillCreds('viewer', 'viewer123')">Viewer (viewer/viewer123)</button>
-          </div>
+        <div style="text-align: right; margin: -6px 0 12px;">
+          <a href="#" onclick="openForgotPwdModal(); return false;" style="font-size: 13px; color: var(--primary);">Forgot Password?</a>
         </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-outline" onclick="closeAuthModal()">Cancel</button>
@@ -692,6 +738,83 @@
     </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <!-- 6. Forgot Password Modal -->
+  <div id="forgotPwdModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <h3>Reset Password via Email</h3>
+        <button class="btn-close" onclick="closeForgotPwdModal()">✕</button>
+      </div>
+      <form id="forgotPwdForm" onsubmit="submitForgotPwd(event)">
+        <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 12px;">
+          Enter your registered email address. If an active account matches, we will send a single-use password reset link (valid for 15 minutes).
+        </p>
+        <div class="form-field">
+          <label>Registered Email:</label>
+          <input type="email" id="forgotEmailInput" placeholder="you@college.edu" required>
+        </div>
+        <div id="forgotPwdStatus" class="import-result-box" style="display: none;"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" onclick="closeForgotPwdModal()">Close</button>
+          <button type="submit" class="btn btn-primary">Send Reset Link</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 7. Reset Password (from Email Link) Modal -->
+  <div id="resetPwdModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <h3>Set New Password</h3>
+        <button class="btn-close" onclick="closeResetPwdModal()">✕</button>
+      </div>
+      <form id="resetPwdForm" onsubmit="submitResetPwd(event)">
+        <input type="hidden" id="resetTokenInput">
+        <div class="form-field">
+          <label>New Password (min 8 characters):</label>
+          <input type="password" id="resetNewPwd" minlength="8" required>
+        </div>
+        <div class="form-field">
+          <label>Confirm New Password:</label>
+          <input type="password" id="resetConfirmPwd" minlength="8" required>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" onclick="closeResetPwdModal()">Cancel</button>
+          <button type="submit" class="btn btn-primary">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 8. Change Password Modal (Logged-in User) -->
+  <div id="changePwdModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <h3>Change My Password</h3>
+        <button class="btn-close" onclick="closeChangePwdModal()">✕</button>
+      </div>
+      <form id="changePwdForm" onsubmit="submitChangePwd(event)">
+        <div class="form-field">
+          <label>Current Password:</label>
+          <input type="password" id="cpCurrentPwd" required>
+        </div>
+        <div class="form-field">
+          <label>New Password (min 8 characters):</label>
+          <input type="password" id="cpNewPwd" minlength="8" required>
+        </div>
+        <div class="form-field">
+          <label>Confirm New Password:</label>
+          <input type="password" id="cpConfirmPwd" minlength="8" required>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" onclick="closeChangePwdModal()">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

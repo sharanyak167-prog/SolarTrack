@@ -13,12 +13,27 @@ USE solar_monitor;
 CREATE TABLE IF NOT EXISTS users (
   id              INT AUTO_INCREMENT PRIMARY KEY,
   username        VARCHAR(60) NOT NULL UNIQUE,
+  email           VARCHAR(255) UNIQUE,
   hashed_password VARCHAR(255) NOT NULL,
   full_name       VARCHAR(100),
   role            VARCHAR(20) NOT NULL DEFAULT 'viewer',
   is_active       BOOLEAN NOT NULL DEFAULT 1,
   created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  INDEX idx_users_username (username)
+  INDEX idx_users_username (username),
+  INDEX idx_users_email (email)
+) ENGINE=InnoDB;
+
+-- 1b. Password Reset Tokens Table (Single-use, hashed, 15-minute expiry)
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id          INT AUTO_INCREMENT PRIMARY KEY,
+  user_id     INT NOT NULL,
+  token_hash  VARCHAR(64) NOT NULL UNIQUE,
+  expires_at  DATETIME NOT NULL,
+  used_at     DATETIME NULL,
+  created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_prt_user (user_id),
+  INDEX idx_prt_hash (token_hash)
 ) ENGINE=InnoDB;
 
 -- Default Users Seed (Password: admin123, viewer123)

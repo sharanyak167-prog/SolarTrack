@@ -1,10 +1,13 @@
 """Authentication and Authorization module for SolarTrack.
 
-Provides JWT generation, bcrypt password hashing, FastAPI dependencies for role-based
-access control (admin / viewer), and user management.
+Provides JWT generation, bcrypt password hashing, password strength policy,
+login rate-limiting, password reset tokens, and FastAPI RBAC dependencies.
 """
 from datetime import datetime, timedelta, timezone
+import hashlib
 import os
+import secrets
+from threading import Lock
 from typing import Optional
 
 import bcrypt
@@ -15,13 +18,20 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import db
+from . import config, db
 from .models import User
 
-# Configuration
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "solartrack-secret-key-for-jwt-auth-2026")
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 12  # 12 hours
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_BYTES = 72
+RESET_TOKEN_EXPIRE_MINUTES = 15
+
+MAX_LOGIN_ATTEMPTS = 5
+LOCKOUT_SECONDS = 300  # 5 minutes
+
+_login_lock = Lock()
+_failed_attempts: dict[str, list[float]] = {}
 
 security_scheme = HTTPBearer(auto_error=False)
 
@@ -44,6 +54,7 @@ class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     username: str
+    email: Optional[str] = None
     full_name: Optional[str] = None
     role: str
     is_active: bool
@@ -51,20 +62,49 @@ class UserOut(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: str
+    username: Optional[str] = None
     password: str
+    email: Optional[str] = None
     full_name: Optional[str] = None
     role: str = "viewer"  # admin | viewer
 
 
 class UserUpdate(BaseModel):
+    email: Optional[str] = None
     full_name: Optional[str] = None
     password: Optional[str] = None
     role: Optional[str] = None
     is_active: Optional[bool] = None
 
 
-# Password utilities
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
+
+# Password utilities & policy
+def validate_password_strength(password: str) -> None:
+    if not password or len(password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters long.",
+        )
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Password must not exceed {MAX_PASSWORD_BYTES} bytes.",
+        )
+
+
 def hash_password(password: str) -> str:
     salt = bcrypt.gensalt()
     return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
@@ -77,16 +117,62 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return False
 
 
+# Login rate limiting
+def _prune_attempts(key: str, now_ts: float) -> list[float]:
+    cutoff = now_ts - LOCKOUT_SECONDS
+    recent = [t for t in _failed_attempts.get(key, []) if t > cutoff]
+    if recent:
+        _failed_attempts[key] = recent
+    else:
+        _failed_attempts.pop(key, None)
+    return recent
+
+
+def is_login_locked(key: str) -> bool:
+    now_ts = datetime.now(timezone.utc).timestamp()
+    with _login_lock:
+        return len(_prune_attempts(key, now_ts)) >= MAX_LOGIN_ATTEMPTS
+
+
+def record_login_failure(key: str) -> None:
+    now_ts = datetime.now(timezone.utc).timestamp()
+    with _login_lock:
+        recent = _prune_attempts(key, now_ts)
+        recent.append(now_ts)
+        _failed_attempts[key] = recent
+
+
+def clear_login_failures(key: str) -> None:
+    with _login_lock:
+        _failed_attempts.pop(key, None)
+
+
+def reset_all_login_failures() -> None:
+    with _login_lock:
+        _failed_attempts.clear()
+
+
+# Password reset token helpers
+def hash_reset_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def generate_reset_token() -> tuple[str, str]:
+    raw = secrets.token_urlsafe(32)
+    return raw, hash_reset_token(raw)
+
+
+# JWT helpers
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
     expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
     to_encode.update({"exp": expire})
-    return jwt.encode(to_encode, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+    return jwt.encode(to_encode, config.jwt_secret_key(), algorithm=JWT_ALGORITHM)
 
 
 def decode_token(token: str) -> dict:
     try:
-        return jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        return jwt.decode(token, config.jwt_secret_key(), algorithms=[JWT_ALGORITHM])
     except JWTError as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -101,12 +187,16 @@ def init_default_users(s: Session) -> None:
     if not admin_user:
         admin = User(
             username="admin",
+            email="sjecsolartrack@gmail.com",
             hashed_password=hash_password("admin123"),
             full_name="College Administrator",
             role="admin",
             is_active=True,
         )
         s.add(admin)
+        s.commit()
+    elif not admin_user.email:
+        admin_user.email = "sjecsolartrack@gmail.com"
         s.commit()
 
     viewer_user = s.scalar(select(User).where(User.username == "viewer"))
@@ -127,7 +217,10 @@ def get_current_user(
     creds: Optional[HTTPAuthorizationCredentials] = Security(security_scheme),
     s: Session = Depends(db.get_session),
 ) -> User:
-    """Resolve current user from Bearer header, Cookie, query parameter, or test X-User."""
+    """Resolve current user from Bearer header, Cookie, or query parameter.
+
+    X-User / auto-admin fallback is strictly restricted to pytest test runs.
+    """
     token: Optional[str] = None
     if creds and creds.credentials:
         token = creds.credentials
@@ -146,16 +239,12 @@ def get_current_user(
             raise HTTPException(status_code=401, detail="User account is deactivated or does not exist")
         return user
 
-    # Backwards compatibility / test convenience with X-User header or mock mode
-    x_user = request.headers.get("X-User") or request.headers.get("x-user")
-    if not x_user and (os.getenv("EXTRACTION_MODE") == "mock" or os.getenv("PYTEST_CURRENT_TEST")):
-        x_user = "admin"
-
-    if x_user:
+    # Strictly pytest-only convenience for legacy X-User tests (never active in real server)
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        x_user = request.headers.get("X-User") or request.headers.get("x-user") or "admin"
         user = s.scalar(select(User).where(User.username == x_user))
         if user:
             return user
-        # Auto-create user for test environment
         role = "admin" if x_user in ("admin", "staff1", "anonymous") else "viewer"
         ephemeral = User(username=x_user, hashed_password=hash_password("testpass"), role=role, full_name=x_user)
         s.add(ephemeral)

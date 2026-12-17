@@ -42,19 +42,37 @@ def verify_summary_numbers(text: str, allowed_numbers: set[str]) -> tuple[bool, 
     return (len(unauthorized) == 0, unauthorized)
 
 
+def _fmt_val(val) -> str:
+    """Format Decimal/numeric string cleanly without ugly .000000 tails or commas."""
+    if val is None or str(val).strip().lower() in ("", "none", "null"):
+        return "0"
+    try:
+        d = Decimal(str(val))
+        if d == d.to_integral_value():
+            return str(int(d))
+        s = format(d.normalize(), "f")
+        if "." in s:
+            int_p, dec_p = s.split(".", 1)
+            trimmed = dec_p[:2].rstrip("0")
+            return f"{int_p}.{trimmed}" if trimmed else int_p
+        return s
+    except Exception:
+        return str(val)
+
+
 def deterministic_summary(data: dict) -> str:
     """High-quality deterministic summary using only verified calculated data."""
     start = data.get("start_str", "")
     end = data.get("end_str", "")
-    solar = data.get("solar_generated", "0")
-    imported = data.get("imported", "0")
-    exported = data.get("exported", "0")
-    net = data.get("net_energy", "0")
-    consumed = data.get("total_consumed", "0")
-    savings = data.get("savings", "0")
+    solar = _fmt_val(data.get("solar_generated", "0"))
+    imported = _fmt_val(data.get("imported", "0"))
+    exported = _fmt_val(data.get("exported", "0"))
+    net = _fmt_val(data.get("net_energy", "0"))
+    consumed = _fmt_val(data.get("total_consumed", "0"))
+    raw_savings = data.get("savings")
+    has_savings = raw_savings is not None and str(raw_savings).strip().lower() not in ("", "none", "null")
+    savings_text = f"Rs {_fmt_val(raw_savings)}" if has_savings else "pending monthly tariff rate entry"
     months = data.get("months_included", 1)
-
-    savings_text = f"Rs {savings}" if savings else "Pending savings rate input"
 
     return (
         f"During the period from {start} to {end} ({months} months), the college rooftop solar system "
@@ -68,21 +86,18 @@ def deterministic_summary(data: dict) -> str:
 
 def generate_executive_summary(data: dict, model: Optional[str] = None) -> dict:
     """Generate summary using Gemini, with verification guardrails."""
-    # Gather all allowed figures
     allowed_numbers = set()
-    
-    # Add input numbers
+
     for k in ("solar_generated", "imported", "exported", "net_energy", "total_consumed", "savings", "months_included"):
         val = data.get(k)
-        if val is not None:
+        if val is not None and str(val).strip().lower() not in ("", "none", "null"):
             allowed_numbers.add(str(val))
-            # Also allow rounded integer version
+            allowed_numbers.add(_fmt_val(val).replace(",", ""))
             try:
                 allowed_numbers.add(str(int(Decimal(str(val)))))
             except Exception:
                 pass
 
-    # Add years and calendar numbers 2020..2030, days 1..31
     for y in range(2020, 2035):
         allowed_numbers.add(str(y))
     for d in range(1, 32):
@@ -103,15 +118,19 @@ def generate_executive_summary(data: dict, model: Optional[str] = None) -> dict:
     client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"), http_options=types.HttpOptions(timeout=20000))
     active_model = model or config.gemini_model()
 
+    raw_savings = data.get("savings")
+    has_savings = raw_savings is not None and str(raw_savings).strip().lower() not in ("", "none", "null")
+    savings_line = f"Rs {_fmt_val(raw_savings)}" if has_savings else "Pending monthly tariff rate entry (do not state Rs 0 or Rs None)"
+
     prompt = f"""You are an expert energy auditor writing an executive summary of rooftop solar generation for college leadership.
 
 Here are the EXACT verified data points for the period {data.get('start_str')} to {data.get('end_str')}:
-- Total Solar Generation: {data.get('solar_generated')} Units
-- Total Energy Imported from MESCOM: {data.get('imported')} Units
-- Total Energy Exported to MESCOM: {data.get('exported')} Units
-- Net Energy Imported from MESCOM: {data.get('net_energy')} Units
-- Total Electrical Energy Consumption: {data.get('total_consumed')} Units
-- Total Cost Savings: Rs {data.get('savings', 'N/A')}
+- Total Solar Generation: {_fmt_val(data.get('solar_generated'))} Units
+- Total Energy Imported from MESCOM: {_fmt_val(data.get('imported'))} Units
+- Total Energy Exported to MESCOM: {_fmt_val(data.get('exported'))} Units
+- Net Energy Imported from MESCOM: {_fmt_val(data.get('net_energy'))} Units
+- Total Electrical Energy Consumption: {_fmt_val(data.get('total_consumed'))} Units
+- Total Cost Savings: {savings_line}
 - Number of Months: {data.get('months_included')}
 
 STRICT RULES:

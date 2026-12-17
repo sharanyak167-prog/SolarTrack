@@ -15,6 +15,7 @@ let charts = {};
 
 document.addEventListener("DOMContentLoaded", async () => {
   initAuth();
+  checkResetTokenInUrl();
   if (currentUser) {
     await loadConnections();
     await loadDashboard();
@@ -48,12 +49,13 @@ function initAuth() {
 function updateUserUI() {
   const badge = document.getElementById("userBadge");
   const btn = document.getElementById("authBtn");
+  const userMenuWrap = document.getElementById("userMenuWrap");
   const adminElements = document.querySelectorAll(".admin-only");
 
   if (currentUser && currentUser.username) {
     badge.textContent = `${currentUser.full_name || currentUser.username} (${currentUser.role})`;
-    btn.textContent = "Logout";
-    btn.onclick = logout;
+    btn.style.display = "none";
+    if (userMenuWrap) userMenuWrap.style.display = "inline-flex";
 
     if (currentUser.role === "admin") {
       adminElements.forEach(el => el.style.display = "");
@@ -63,10 +65,37 @@ function updateUserUI() {
   } else {
     badge.textContent = "Not logged in";
     btn.textContent = "Login";
+    btn.style.display = "";
     btn.onclick = toggleAuthModal;
+    if (userMenuWrap) userMenuWrap.style.display = "none";
     adminElements.forEach(el => el.style.display = "none");
   }
 }
+
+function closeAllDropdowns() {
+  const adminDd = document.getElementById("adminDropdown");
+  const userDd = document.getElementById("userDropdown");
+  if (adminDd) adminDd.style.display = "none";
+  if (userDd) userDd.style.display = "none";
+}
+
+function toggleAdminMenu(e) {
+  e.stopPropagation();
+  const dd = document.getElementById("adminDropdown");
+  const isOpen = dd.style.display === "flex";
+  closeAllDropdowns();
+  dd.style.display = isOpen ? "none" : "flex";
+}
+
+function toggleUserMenu(e) {
+  e.stopPropagation();
+  const dd = document.getElementById("userDropdown");
+  const isOpen = dd.style.display === "flex";
+  closeAllDropdowns();
+  dd.style.display = isOpen ? "none" : "flex";
+}
+
+document.addEventListener("click", closeAllDropdowns);
 
 function toggleAuthModal() {
   const m = document.getElementById("authModal");
@@ -77,9 +106,119 @@ function closeAuthModal() {
   document.getElementById("authModal").style.display = "none";
 }
 
-function fillCreds(u, p) {
-  document.getElementById("loginUsername").value = u;
-  document.getElementById("loginPassword").value = p;
+function checkResetTokenInUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get("reset_token");
+  if (token) {
+    closeAuthModal();
+    document.getElementById("resetTokenInput").value = token;
+    document.getElementById("resetPwdModal").style.display = "flex";
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+}
+
+function openForgotPwdModal() {
+  closeAuthModal();
+  const status = document.getElementById("forgotPwdStatus");
+  if (status) status.style.display = "none";
+  document.getElementById("forgotEmailInput").value = "";
+  document.getElementById("forgotPwdModal").style.display = "flex";
+}
+
+function closeForgotPwdModal() {
+  document.getElementById("forgotPwdModal").style.display = "none";
+}
+
+async function submitForgotPwd(e) {
+  e.preventDefault();
+  const email = document.getElementById("forgotEmailInput").value.trim();
+  const status = document.getElementById("forgotPwdStatus");
+  status.style.display = "block";
+  status.style.background = "#eff6ff";
+  status.style.color = "#1e40af";
+  status.textContent = "Sending reset request...";
+
+  try {
+    const res = await fetch(`${API_BASE}/auth/forgot-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    const data = await res.json();
+    status.style.background = "#dcfce7";
+    status.style.color = "#15803d";
+    status.textContent = data.message || "If an active account exists, a reset link has been sent.";
+  } catch (err) {
+    status.style.background = "#fee2e2";
+    status.style.color = "#991b1b";
+    status.textContent = "Error: " + err.message;
+  }
+}
+
+function closeResetPwdModal() {
+  document.getElementById("resetPwdModal").style.display = "none";
+}
+
+async function submitResetPwd(e) {
+  e.preventDefault();
+  const token = document.getElementById("resetTokenInput").value;
+  const p1 = document.getElementById("resetNewPwd").value;
+  const p2 = document.getElementById("resetConfirmPwd").value;
+  if (p1 !== p2) return alert("Passwords do not match.");
+
+  try {
+    const res = await fetch(`${API_BASE}/auth/reset-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, new_password: p1 }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      closeResetPwdModal();
+      alert(data.message || "Password reset successfully. Please sign in.");
+      document.getElementById("authModal").style.display = "flex";
+    } else {
+      alert("Reset failed: " + (data.detail || JSON.stringify(data)));
+    }
+  } catch (err) {
+    alert("Error: " + err.message);
+  }
+}
+
+function openChangePwdModal() {
+  document.getElementById("cpCurrentPwd").value = "";
+  document.getElementById("cpNewPwd").value = "";
+  document.getElementById("cpConfirmPwd").value = "";
+  document.getElementById("changePwdModal").style.display = "flex";
+}
+
+function closeChangePwdModal() {
+  document.getElementById("changePwdModal").style.display = "none";
+}
+
+async function submitChangePwd(e) {
+  e.preventDefault();
+  const curr = document.getElementById("cpCurrentPwd").value;
+  const p1 = document.getElementById("cpNewPwd").value;
+  const p2 = document.getElementById("cpConfirmPwd").value;
+  if (p1 !== p2) return alert("New passwords do not match.");
+
+  try {
+    const res = await fetch(`${API_BASE}/auth/change-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getAuthHeader() },
+      body: JSON.stringify({ current_password: curr, new_password: p1 }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      closeChangePwdModal();
+      alert(data.message || "Password updated successfully.");
+    } else {
+      alert("Error: " + (data.detail || JSON.stringify(data)));
+    }
+  } catch (err) {
+    alert("Error: " + err.message);
+  }
 }
 
 async function submitLogin(e) {
@@ -127,6 +266,7 @@ function logout() {
 
 // Navigation Tabs
 function switchTab(tabId) {
+  closeAllDropdowns();
   document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
   document.querySelectorAll(".nav-tab").forEach(t => t.classList.remove("active"));
 
@@ -134,7 +274,12 @@ function switchTab(tabId) {
   if (targetPane) targetPane.classList.add("active");
 
   const clickedTab = Array.from(document.querySelectorAll(".nav-tab")).find(b => b.getAttribute("onclick")?.includes(tabId));
-  if (clickedTab) clickedTab.classList.add("active");
+  if (clickedTab) {
+    clickedTab.classList.add("active");
+  } else if (["backfill", "users", "backup"].includes(tabId)) {
+    const adminBtn = document.getElementById("adminMenuBtn");
+    if (adminBtn) adminBtn.classList.add("active");
+  }
 
   updateUserUI();
 
@@ -175,21 +320,20 @@ async function loadDashboard() {
   }
 
   try {
-    // 1. Fetch Summary
-    const sumRes = await fetch(`${API_BASE}/stats/summary?connection_id=${currentConnectionId}&start=${start}&end=${end}`, {
-      headers: getAuthHeader()
-    });
+    const [sumRes, mRes] = await Promise.all([
+      fetch(`${API_BASE}/stats/summary?connection_id=${currentConnectionId}&start=${start}&end=${end}`, {
+        headers: getAuthHeader()
+      }),
+      fetch(`${API_BASE}/stats/monthly?connection_id=${currentConnectionId}&start=${start}&end=${end}`, {
+        headers: getAuthHeader()
+      }),
+    ]);
+    const rows = mRes.ok ? await mRes.json() : [];
     if (sumRes.ok) {
       const s = await sumRes.json();
-      renderDashboardSummary(s);
+      renderDashboardSummary(s, rows);
     }
-
-    // 2. Fetch Monthly Rows for Charts
-    const mRes = await fetch(`${API_BASE}/stats/monthly?connection_id=${currentConnectionId}&start=${start}&end=${end}`, {
-      headers: getAuthHeader()
-    });
     if (mRes.ok) {
-      const rows = await mRes.json();
       renderDashboardCharts(rows);
     }
   } catch (e) {
@@ -197,23 +341,67 @@ async function loadDashboard() {
   }
 }
 
-function renderDashboardSummary(data) {
+function fmtMonthLabel(isoDate) {
+  if (!isoDate) return "";
+  const [y, m] = isoDate.split("-");
+  const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const idx = parseInt(m, 10) - 1;
+  return idx >= 0 && idx < 12 ? `${names[idx]} ${y}` : isoDate;
+}
+
+function renderDashboardSummary(data, rows = []) {
   const tot = data.total || {};
   document.getElementById("kpiSolar").innerHTML = `${fmt(tot.solar_generated)} <span class="unit">kWh</span>`;
   document.getElementById("kpiImport").innerHTML = `${fmt(tot.imported)} <span class="unit">kWh</span>`;
   document.getElementById("kpiExport").innerHTML = `${fmt(tot.exported)} <span class="unit">kWh</span>`;
   document.getElementById("kpiNet").innerHTML = `${fmt(tot.net_energy)} <span class="unit">kWh</span>`;
   document.getElementById("kpiConsumed").innerHTML = `${fmt(tot.total_consumed)} <span class="unit">kWh</span>`;
-  document.getElementById("kpiSavings").innerHTML = tot.savings ? `₹ ${fmt(tot.savings)}` : `<span class="unit text-muted">Pending Rate</span>`;
 
-  // Warnings
+  const missingRatesList = data.missing_rates || [];
+  const kpiSavingsEl = document.getElementById("kpiSavings");
+  const kpiSavingsSub = kpiSavingsEl.nextElementSibling;
+  if (tot.savings !== null && tot.savings !== undefined) {
+    kpiSavingsEl.innerHTML = `₹ ${fmt(tot.savings)}`;
+    if (kpiSavingsSub) {
+      kpiSavingsSub.textContent = "Solar generated × Staff monthly rate";
+      kpiSavingsSub.className = "kpi-sub";
+    }
+  } else {
+    const partialSum = (rows || []).reduce((acc, r) => {
+      const sv = r.energy && r.energy.savings ? parseFloat(r.energy.savings) : 0;
+      return acc + (isNaN(sv) ? 0 : sv);
+    }, 0);
+    if (partialSum > 0) {
+      kpiSavingsEl.innerHTML = `₹ ${fmt(partialSum)}`;
+      if (kpiSavingsSub) {
+        kpiSavingsSub.textContent = `${missingRatesList.length} month${missingRatesList.length === 1 ? "" : "s"} pending rate`;
+        kpiSavingsSub.className = "kpi-sub kpi-sub-warn";
+      }
+    } else {
+      kpiSavingsEl.innerHTML = `<span class="unit text-muted">Pending Rate</span>`;
+      if (kpiSavingsSub) {
+        kpiSavingsSub.textContent = "Solar generated × Staff monthly rate";
+        kpiSavingsSub.className = "kpi-sub";
+      }
+    }
+  }
+
+  // Warnings (skip future months and format nicely as "Jan 2025")
+  const todayYm = new Date().toISOString().slice(0, 7);
+  const missingBills = (data.missing_months || []).filter(m => m.slice(0, 7) <= todayYm);
+  const isAdmin = currentUser && currentUser.role === "admin";
+
   const warnBox = document.getElementById("dashWarnings");
   let warningsHtml = "";
-  if (data.missing_months && data.missing_months.length > 0) {
-    warningsHtml += `<div>⚠️ <strong>Missing Verified Bills (${data.missing_months.length}):</strong> Months with no verified bill: ${data.missing_months.slice(0, 8).join(", ")}${data.missing_months.length > 8 ? "..." : ""}</div>`;
+  if (missingBills.length > 0) {
+    const formatted = missingBills.slice(0, 8).map(fmtMonthLabel).join(", ");
+    const uploadBtn = isAdmin ? ` <button class="btn btn-xs btn-outline" onclick="switchTab('bills'); openUploadModal();">Upload Bill</button>` : "";
+    warningsHtml += `<div>⚠️ <strong>Missing Verified Bills (${missingBills.length}):</strong> ${formatted}${missingBills.length > 8 ? ` (+${missingBills.length - 8} more)` : ""}${uploadBtn}</div>`;
   }
-  if (data.missing_rates && data.missing_rates.length > 0) {
-    warningsHtml += `<div>⚠️ <strong>Missing Monthly Savings Rates (${data.missing_rates.length}):</strong> Staff savings rate not entered for: ${data.missing_rates.slice(0, 8).join(", ")}${data.missing_rates.length > 8 ? "..." : ""} <button class="btn btn-xs btn-outline" onclick="switchTab('rates')">Enter Rates Now</button></div>`;
+  if (missingRatesList.length > 0) {
+    const formattedRates = missingRatesList.slice(0, 8).map(fmtMonthLabel).join(", ");
+    const rateBtn = isAdmin ? ` <button class="btn btn-xs btn-outline" onclick="switchTab('rates')">Enter Rates Now</button>` : "";
+    warningsHtml += `<div>⚠️ <strong>Missing Monthly Savings Rates (${missingRatesList.length}):</strong> ${formattedRates}${missingRatesList.length > 8 ? ` (+${missingRatesList.length - 8} more)` : ""}${rateBtn}</div>`;
   }
 
   if (warningsHtml) {
@@ -243,8 +431,8 @@ function renderDashboardCharts(rows) {
     data: {
       labels,
       datasets: [
-        { label: "Solar Generated (kWh)", data: solarData, backgroundColor: "#10b981", borderRadius: 4 },
-        { label: "Total Consumed (kWh)", data: consumedData, backgroundColor: "#3b82f6", borderRadius: 4 },
+        { label: "Solar Generated (kWh)", data: solarData, backgroundColor: "#087F67", borderRadius: 5 },
+        { label: "Total Consumed (kWh)", data: consumedData, backgroundColor: "#102747", borderRadius: 5 },
       ]
     },
     options: {
@@ -262,8 +450,8 @@ function renderDashboardCharts(rows) {
     data: {
       labels,
       datasets: [
-        { label: "Grid Import (kWh)", data: importData, borderColor: "#2563eb", backgroundColor: "rgba(37,99,235,0.1)", fill: true, tension: 0.3 },
-        { label: "Solar Export (kWh)", data: exportData, borderColor: "#f97316", backgroundColor: "rgba(249,115,22,0.1)", fill: true, tension: 0.3 },
+        { label: "Grid Import (kWh)", data: importData, borderColor: "#102747", backgroundColor: "rgba(16,39,71,0.10)", fill: true, tension: 0.3, borderWidth: 2.5 },
+        { label: "Solar Export (kWh)", data: exportData, borderColor: "#F5B82E", backgroundColor: "rgba(245,184,46,0.18)", fill: true, tension: 0.3, borderWidth: 2.5 },
       ]
     },
     options: {
@@ -281,7 +469,7 @@ function renderDashboardCharts(rows) {
     data: {
       labels,
       datasets: [
-        { label: "Monthly Savings (₹)", data: savingsData, backgroundColor: "#f59e0b", borderRadius: 4 }
+        { label: "Monthly Savings (₹)", data: savingsData, backgroundColor: "#F5B82E", borderRadius: 5 }
       ]
     },
     options: {
@@ -291,7 +479,7 @@ function renderDashboardCharts(rows) {
         legend: { position: "top" },
         tooltip: {
           callbacks: {
-            label: (ctx) => `Savings: ₹ ${Number(ctx.parsed.y).toLocaleString()}`
+            label: (ctx) => `Savings: ₹ ${Number(ctx.parsed.y).toLocaleString("en-IN")}`
           }
         }
       }
@@ -312,7 +500,7 @@ function renderDashboardCharts(rows) {
     byYear[yr][mo] = Number(r.energy.solar_generated);
   });
 
-  const colors = ["#0284c7", "#10b981", "#8b5cf6", "#f59e0b", "#ec4899", "#14b8a6"];
+  const colors = ["#087F67", "#102747", "#F5B82E", "#2a5d9f", "#0d9488", "#d97706"];
   const yoyDatasets = Object.keys(byYear).map((yr, idx) => ({
     label: yr,
     data: byYear[yr],
@@ -1165,21 +1353,26 @@ async function handleBackfillFile(file) {
 
 // ================= TAB 6: USER MANAGEMENT =================
 
+let currentUsers = [];
+
 async function loadUsers() {
   try {
     const res = await fetch(`${API_BASE}/users`, { headers: getAuthHeader() });
     if (res.ok) {
-      const users = await res.json();
+      currentUsers = await res.json();
       const tbody = document.getElementById("usersTableBody");
-      tbody.innerHTML = users.map(u => `
+      tbody.innerHTML = currentUsers.map(u => `
         <tr>
           <td>${u.id}</td>
           <td><strong>${u.username}</strong></td>
+          <td class="text-sm">${u.email || '—'}</td>
           <td>${u.full_name || '—'}</td>
           <td><span class="badge ${u.role === 'admin' ? 'badge-verified' : 'badge-extracted'}">${u.role}</span></td>
           <td><span class="badge ${u.is_active ? 'badge-verified' : 'badge-rejected'}">${u.is_active ? 'Active' : 'Inactive'}</span></td>
           <td class="text-sm">${u.created_at ? u.created_at.slice(0, 10) : '—'}</td>
           <td>
+            <button class="btn btn-xs btn-outline" onclick="openEditUserModal(${u.id})">Edit</button>
+            <button class="btn btn-xs btn-outline" onclick="generateUserResetLink(${u.id})">🔗 Reset Link</button>
             <button class="btn btn-xs btn-outline" onclick="toggleUserActive(${u.id}, ${!u.is_active})">
               ${u.is_active ? 'Deactivate' : 'Activate'}
             </button>
@@ -1193,7 +1386,84 @@ async function loadUsers() {
   }
 }
 
+async function generateUserResetLink(userId) {
+  const u = currentUsers.find(x => x.id === userId);
+  const label = u ? (u.email || u.username) : `User #${userId}`;
+  try {
+    const res = await fetch(`${API_BASE}/users/${userId}/reset-link`, {
+      method: "POST",
+      headers: getAuthHeader(),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return alert("Error: " + (data.detail || JSON.stringify(data)));
+    }
+    const link = window.location.origin + data.reset_path;
+    let copied = false;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(link);
+        copied = true;
+      } catch (e) {}
+    }
+    window.prompt(
+      `Single-use password reset link for ${label} (expires in ${data.expires_minutes} min)${copied ? " — copied to clipboard" : ""}:`,
+      link
+    );
+  } catch (err) {
+    alert("Failed to generate reset link: " + err.message);
+  }
+}
+
+function openEditUserModal(userId) {
+  const u = currentUsers.find(x => x.id === userId);
+  if (!u) return;
+  document.getElementById("editUserId").value = u.id;
+  document.getElementById("editUserEmail").value = u.email || "";
+  document.getElementById("editUserFullName").value = u.full_name || "";
+  document.getElementById("editUserPassword").value = "";
+  document.getElementById("editUserRole").value = u.role;
+  document.getElementById("editUserModal").style.display = "flex";
+}
+
+function closeEditUserModal() {
+  document.getElementById("editUserModal").style.display = "none";
+}
+
+async function submitEditUser(e) {
+  e.preventDefault();
+  const id = document.getElementById("editUserId").value;
+  const body = {
+    email: document.getElementById("editUserEmail").value.trim(),
+    full_name: document.getElementById("editUserFullName").value.trim(),
+    role: document.getElementById("editUserRole").value,
+  };
+  const pwd = document.getElementById("editUserPassword").value;
+  if (pwd) body.password = pwd;
+
+  try {
+    const res = await fetch(`${API_BASE}/users/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...getAuthHeader() },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) {
+      closeEditUserModal();
+      alert("User updated!");
+      loadUsers();
+    } else {
+      const err = await res.json();
+      alert("Error: " + (err.detail || JSON.stringify(err)));
+    }
+  } catch (err) {
+    alert("Connection error: " + err.message);
+  }
+}
+
 function openCreateUserModal() {
+  document.getElementById("newEmail").value = "";
+  document.getElementById("newFullName").value = "";
+  document.getElementById("newPassword").value = "";
   document.getElementById("userModal").style.display = "flex";
 }
 
@@ -1204,7 +1474,7 @@ function closeUserModal() {
 async function submitCreateUser(e) {
   e.preventDefault();
   const body = {
-    username: document.getElementById("newUsername").value.trim(),
+    email: document.getElementById("newEmail").value.trim(),
     full_name: document.getElementById("newFullName").value.trim(),
     password: document.getElementById("newPassword").value,
     role: document.getElementById("newRole").value,
@@ -1218,8 +1488,9 @@ async function submitCreateUser(e) {
     });
 
     if (res.ok) {
+      const created = await res.json();
       closeUserModal();
-      alert(`User '${body.username}' created!`);
+      alert(`User '${created.email || created.username}' created!`);
       loadUsers();
     } else {
       const err = await res.json();
@@ -1391,5 +1662,5 @@ function fmt(num) {
   if (num === null || num === undefined) return "—";
   const n = parseFloat(num);
   if (isNaN(n)) return num;
-  return n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  return n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 }
